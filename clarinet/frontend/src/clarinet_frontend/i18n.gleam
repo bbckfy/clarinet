@@ -91,6 +91,7 @@ pub type Key {
   FilterAllUsers
 
   // --- Layout ---
+  SkipToContent
   FooterCopyright(project_name: String, project_description: String)
 
   // --- Login ---
@@ -576,6 +577,8 @@ pub fn translate(locale: Locale, key: Key) -> String {
     Ru, FilterAllUsers -> "Все пользователи"
 
     // --- Layout ---
+    En, SkipToContent -> "Skip to content"
+    Ru, SkipToContent -> "К содержимому"
     En, FooterCopyright(name, desc) -> "© 2024 " <> name <> " " <> desc
     Ru, FooterCopyright(name, desc) -> "© 2024 " <> name <> " " <> desc
 
