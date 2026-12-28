@@ -1,18 +1,33 @@
-"""Regression tests for three unauthenticated attack surfaces.
+"""Regression tests for unauthenticated attack surfaces and API bounds.
 
 - ``/ohif/*`` static serving escaped its directory via ``..`` segments
 - CORS reflected any origin with credentials allowed
 - ``POST /api/pipelines/sync`` wrote to the DB without authentication
+- int32 ``record_id`` bounds must reach OpenAPI so clients and schemathesis do
+  not send values PostgreSQL ``int4`` columns reject
 """
+
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from clarinet.api.app import create_app
+from clarinet.api.app import app, create_app
 from clarinet.settings import Settings, settings
 from tests.conftest import create_authenticated_client, create_mock_superuser
-from tests.utils.urls import HEALTH, PIPELINES_SYNC
+from tests.utils.urls import (
+    ADMIN_RECORD_OUTPUT_FILES,
+    ADMIN_RECORD_STATUS,
+    ADMIN_RECORD_USER,
+    ADMIN_RECORDS,
+    HEALTH,
+    PIPELINE_RUNS,
+    PIPELINES_SYNC,
+    RECORDS_BASE,
+    RECORDS_BULK_STATUS,
+    WORKFLOW_GRAPH,
+)
 
 EVIL_ORIGIN = "https://evil.example"
 UI_ORIGIN = "https://ui.example"
@@ -111,3 +126,47 @@ async def test_pipeline_sync_requires_admin(test_session, test_settings):
         response = await client.post(PIPELINES_SYNC)
 
     assert response.status_code == 403
+
+
+def _assert_int32_bounds(schema: dict[str, Any]) -> None:
+    if "anyOf" in schema:
+        schema = next(s for s in schema["anyOf"] if s.get("type") == "integer")
+    assert schema["exclusiveMinimum"] == 0
+    assert schema["maximum"] == 2**31 - 1
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "location"),
+    [
+        ("get", PIPELINE_RUNS, "query"),
+        ("get", WORKFLOW_GRAPH, "query"),
+        ("patch", f"{ADMIN_RECORDS}/{{record_id}}/assign", "path"),
+        ("patch", f"{ADMIN_RECORD_STATUS}/{{record_id}}/status", "path"),
+        ("delete", f"{ADMIN_RECORD_USER}/{{record_id}}/user", "path"),
+        ("delete", f"{ADMIN_RECORDS}/{{record_id}}", "path"),
+        ("delete", f"{ADMIN_RECORD_OUTPUT_FILES}/{{record_id}}/output-files", "path"),
+        ("get", f"{RECORDS_BASE}/{{record_id}}/output-files/{{file_name}}", "path"),
+        ("patch", f"{RECORDS_BASE}/{{record_id}}", "path"),
+        ("patch", f"{RECORDS_BASE}/{{record_id}}/status", "path"),
+    ],
+)
+def test_record_id_parameter_openapi_bounds(method: str, path: str, location: str):
+    operation = app.openapi()["paths"][path][method]
+    params = [
+        p
+        for p in operation.get("parameters", [])
+        if p["name"] == "record_id" and p["in"] == location
+    ]
+    assert len(params) == 1, f"{method.upper()} {path} lacks a single {location} record_id param"
+    _assert_int32_bounds(params[0]["schema"])
+
+
+def test_record_id_body_openapi_bounds():
+    spec = app.openapi()
+    bulk = spec["paths"][RECORDS_BULK_STATUS]["patch"]["requestBody"]["content"][
+        "application/json"
+    ]["schema"]
+    _assert_int32_bounds(bulk["items"])
+
+    for model in ("DryRunRequest", "DispatchDryRunRequest"):
+        _assert_int32_bounds(spec["components"]["schemas"][model]["properties"]["record_id"])
