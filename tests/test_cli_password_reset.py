@@ -1,4 +1,5 @@
-"""Tests for ``clarinet admin reset-password`` (helper: ``reset_user_password``)."""
+"""Tests for ``clarinet admin reset-password``: the ``reset_user_password``
+helper and the CLI branch's password length gate (#663)."""
 
 import sys
 from collections.abc import AsyncIterator
@@ -128,12 +129,12 @@ async def test_reset_revokes_sessions(test_session: AsyncSession) -> None:
     assert remaining == []
 
 
-def _run_cli_reset(reset_mock: AsyncMock, *argv: str) -> None:
+def _run_cli_reset(reset_mock: AsyncMock, *argv: str, password: str = "new-cli-pass") -> None:
     """Invoke ``clarinet admin reset-password`` through ``main()`` with stubbed I/O."""
 
     with (
         patch.object(sys, "argv", ["clarinet", "admin", "reset-password", *argv]),
-        patch("getpass.getpass", side_effect=["new-cli-pass", "new-cli-pass"]),
+        patch("getpass.getpass", side_effect=[password, password]),
         patch("clarinet.utils.admin.reset_user_password", reset_mock),
     ):
         main()
@@ -159,3 +160,26 @@ def test_cli_exits_nonzero_when_reset_fails() -> None:
 
     assert excinfo.value.code == 1
     reset_mock.assert_awaited_once_with("ghost@test.com", "new-cli-pass")
+
+
+class TestCliPasswordLengthGate:
+    """The CLI branch enforces the model bounds before touching the DB (#663)."""
+
+    @pytest.mark.parametrize("bad_password", ["a" * 7, "a" * 19])
+    def test_reset_rejects_out_of_bounds_password(self, bad_password: str) -> None:
+        """Out-of-bounds password: error + exit code 1, reset helper never runs."""
+        reset_mock = AsyncMock(return_value=True)
+
+        with pytest.raises(SystemExit) as excinfo:
+            _run_cli_reset(reset_mock, "--username", "op@example.com", password=bad_password)
+
+        assert excinfo.value.code == 1
+        reset_mock.assert_not_awaited()
+
+    def test_reset_accepts_in_bounds_password(self) -> None:
+        """An in-bounds password goes through to ``reset_user_password``."""
+        reset_mock = AsyncMock(return_value=True)
+
+        _run_cli_reset(reset_mock, "--username", "op@example.com", password="a" * 12)
+
+        reset_mock.assert_awaited_once_with("op@example.com", "a" * 12)
