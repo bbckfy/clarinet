@@ -23,6 +23,7 @@ from clarinet.services.events.capture import emit_record_events, mark_pending_au
 from clarinet.services.events.models import EntityEvent
 from clarinet.services.file_validation import validate_record_files
 from clarinet.utils.logger import logger
+from clarinet.utils.validators import validate_finite_record_data
 
 if TYPE_CHECKING:
     from clarinet.models import User
@@ -257,6 +258,9 @@ class RecordService:
 
         Returns:
             Created record with relations loaded.
+
+        Raises:
+            RecordDataValidationError: If ``record.data`` contains non-finite floats.
         """
         # Fetch parent up front: validates existence and same-patient
         # membership, drives opt-in user_id inheritance, and feeds fallback
@@ -289,6 +293,8 @@ class RecordService:
                     )
                     record.user_id = parent.user_id
 
+        if record.data is not None:
+            validate_finite_record_data(record.data)
         record = await self.repo.create_with_relations(record)
 
         # Validate input files
@@ -519,10 +525,12 @@ class RecordService:
             Tuple of (updated record, old status).
 
         Raises:
+            RecordDataValidationError: If ``data`` contains non-finite floats.
             RecordConstraintViolationError: If unique_by is violated on auto-assign.
             CustomHTTPException: 422 if an OUTPUT pattern cannot be safely resolved
                 (see ``_validate_output_paths``) — raised before anything is persisted.
         """
+        validate_finite_record_data(data)
         if new_status == RecordStatus.finished:
             await self._validate_output_paths(record_id)
 
@@ -645,7 +653,11 @@ class RecordService:
 
         Returns:
             Tuple of (updated record, old status).
+
+        Raises:
+            RecordDataValidationError: If ``data`` contains non-finite floats.
         """
+        validate_finite_record_data(data)
         return await self.repo.update_data(record_id, data)
 
     async def update_data(
@@ -669,9 +681,11 @@ class RecordService:
             Tuple of (updated record, old status).
 
         Raises:
+            RecordDataValidationError: If ``data`` contains non-finite floats.
             RecordEditLockedError: If the record is finished and its type
                 locks submitted records for *acting_user*.
         """
+        validate_finite_record_data(data)
         transfer_to: UUID | None = None
         if acting_user is not None:
             record = await self.repo.get_with_relations(record_id)

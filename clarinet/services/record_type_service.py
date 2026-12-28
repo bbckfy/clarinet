@@ -18,6 +18,7 @@ from clarinet.services.schema_hydration import hydrate_schema
 from clarinet.utils.file_link_sync import sync_file_links
 from clarinet.utils.logger import logger
 from clarinet.utils.validation import validate_json_by_schema, validate_json_by_schema_partial
+from clarinet.utils.validators import validate_finite_record_data
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -223,10 +224,12 @@ class RecordTypeService:
         return merged
 
     async def validate_record_data(self, record: Record, data: RecordData) -> RecordData:
-        """Validate record data against schema + registered Python validators.
+        """Validate record data: non-finite guard, schema, then Python validators.
 
-        Two-stage pipeline:
+        Pipeline:
 
+        0. Non-finite float guard (`validate_finite_record_data`) — always runs,
+           even when ``data_schema`` is ``None``; names offending JSON Pointer paths.
         1. JSON Schema validation against ``record.record_type.data_schema``
            (hydrated to resolve ``x-options`` → ``oneOf``). Failures yield a
            structured :class:`RecordDataValidationError`.
@@ -246,10 +249,11 @@ class RecordTypeService:
             Validated data (unchanged — validators do not mutate).
 
         Raises:
-            RecordDataValidationError: If schema or validator checks fail
-                (structured ``errors`` list in 422 payload).
+            RecordDataValidationError: If non-finite floats, schema or validator
+                checks fail (structured ``errors`` list in 422 payload).
             ValidationError: If the schema itself is invalid.
         """
+        validate_finite_record_data(data)
         if record.record_type.data_schema:
             hydrated = await hydrate_schema(record.record_type.data_schema, record, self.session)
             validate_json_by_schema(data, hydrated)
@@ -334,9 +338,11 @@ class RecordTypeService:
             Validated data.
 
         Raises:
-            RecordDataValidationError: If schema or validator checks fail.
+            RecordDataValidationError: If non-finite floats, schema or validator
+                checks fail (non-finite check also runs when ``data_schema`` is None).
             ValidationError: If the schema itself is invalid.
         """
+        validate_finite_record_data(data)
         if record.record_type.data_schema:
             hydrated = await hydrate_schema(record.record_type.data_schema, record, self.session)
             validate_json_by_schema_partial(data, hydrated)
