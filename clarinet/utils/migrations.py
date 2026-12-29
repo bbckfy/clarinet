@@ -81,8 +81,8 @@ def generate_alembic_ini(project_path: Path | None = None) -> str:
     # version location specification; This defaults
     # to alembic/versions.  When using multiple version
     # directories, initial revisions must be specified with --version-path.
-    # Separate directories with the OS path separator configured below.
-    # version_locations = %(here)s/bar{os.pathsep}%(here)s/bat{os.pathsep}alembic/versions
+    # When moving this file between POSIX and Windows, update the separators below.
+    # version_locations = %(here)s/bar{os.pathsep}%(here)s/bat{os.pathsep}%(here)s/alembic/versions
 
     # Valid values for version_path_separator include:
     #
@@ -357,8 +357,10 @@ def get_alembic_config(project_path: Path | None = None) -> Config:
         )
 
     config = Config(str(alembic_ini))
-    # Set the script location to absolute path
-    config.set_main_option("script_location", str(project_path / "alembic"))
+    # ConfigParser interpolates %(here)s recursively, including '%' in directory names.
+    parser = config.file_config
+    parser.set(parser.default_section, "here", parser.defaults()["here"].replace("%", "%%"))
+    config.set_main_option("script_location", str(project_path / "alembic").replace("%", "%%"))
     # Set the database URL from settings (sync — Alembic uses synchronous SQLAlchemy)
     config.set_main_option("sqlalchemy.url", settings.sync_database_url)
 
