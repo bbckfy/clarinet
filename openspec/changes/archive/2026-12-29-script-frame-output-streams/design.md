@@ -16,6 +16,8 @@
 - D5 — the interactive `input()` prompt is untouched.
 - D6 — the shipped page and its project-template twin are edited identically.
 
+No global `D<n>` is coined in `openspec/decisions.md`.
+
 ## Risks / Mitigations
 
 - Operators piping or paging a dry-run plan get an empty stream: the twins and the docstrings give `script.py &> plan.txt` and `script.py 2>&1 | less`; the CHANGELOG carries the same advice.
