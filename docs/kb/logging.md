@@ -7,7 +7,20 @@ applies_to:
   - "clarinet/exceptions/domain.py"
 ---
 
-# Logging PII & Headers
+# Logging
+
+- Levels: DEBUG (detail), INFO (events), WARNING (unexpected), ERROR (failures), CRITICAL (system)
+
+```python
+from clarinet.utils.logger import logger
+
+logger.info(f"User {user_id} created new record")
+logger.error(f"Failed to connect to database: {error}")
+```
+
+Log file format and jq recipes: `docs/kb/test-debugging.md` (read when editing tests/).
+
+## Logging PII & Headers
 
 `clarinet.utils.logger.scrub_sensitive` already redacts `password=`, `Bearer …`,
 `token=`, DB URLs, etc. **It does NOT touch URL query strings, fragments, or
@@ -44,7 +57,7 @@ so no traceback is rendered. The rule is that an *exception-attaching* log call
 is what leaks, not merely being off the request path.
 
 Worked example: the "Never log the value" part of
-[Files and anonymization → Path-safety guards](../../docs/kb/files-and-anonymization.md#path-safety-guards).
+[Files and anonymization → Path-safety guards](./files-and-anonymization.md#path-safety-guards).
 
 ## Headers — sanitize before logging
 

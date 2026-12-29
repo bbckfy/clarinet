@@ -1,12 +1,102 @@
 ---
 applies_to:
+  - "clarinet/repositories/**"
   - "clarinet/repositories/record_repository.py"
   - "clarinet/repositories/record_type_repository.py"
 ---
 
-# RecordRepository & RecordTypeRepository — Specialized Methods
+# Repositories Guide
 
-Deep reference: [Persistence conventions](../../docs/kb/persistence.md).
+Deep reference: [Persistence conventions](./persistence.md).
+
+## Base Repository API
+
+The method table: [Repositories](./persistence.md#repositories).
+
+Also: `build_query()`, `execute_query(query)`, `refresh(entity)`.
+
+## Domain Exceptions Only
+
+Repositories raise exceptions from `clarinet.exceptions.domain` ([Repositories](./persistence.md#repositories)); **NEVER** import from `clarinet.exceptions.http`:
+
+| Category | Exceptions |
+|---|---|
+| Not found | `EntityNotFoundError`, `UserNotFoundError`, `PatientNotFoundError`, `StudyNotFoundError`, `SeriesNotFoundError`, `RecordNotFoundError`, `RecordTypeNotFoundError`, `RoleNotFoundError` |
+| Already exists | `EntityAlreadyExistsError`, `UserAlreadyExistsError`, `PatientAlreadyExistsError`, `RecordAlreadyExistsError`, etc. |
+| Auth | `AuthenticationError`, `AuthorizationError`, `InvalidCredentialsError` |
+| Business rules | `BusinessRuleViolationError`, `RecordConstraintViolationError`, `AlreadyAnonymizedError` |
+| DB | `DatabaseError`, `DatabaseIntegrityError` |
+| File/Storage | `StorageError`, `FileNotFoundError`, `FileSchemaError` |
+
+## NULL Comparison
+
+See [Repositories](./persistence.md#repositories).
+
+## RecordSearchCriteria (record_repository.py)
+
+Special sentinel values for `anon_series_uid` / `anon_study_uid`:
+- `"Null"` → `WHERE col.is_(None)` (find un-anonymized)
+- `"*"` → `WHERE col.is_not(None)` (find anonymized)
+- `None` → no filter applied
+
+Other fields: `status`, `name` (record_type), `user_id`, `wo_user` (unassigned),
+`parent_record_id` (filter by parent), `random_one`, `data_queries: list[RecordFindResult]` (JSON field queries with operators).
+
+## Eager Loading
+
+The eager-loading rules: [Eager loading](./persistence.md#eager-loading).
+
+### FileDefinition Eager Loading
+
+The rule itself: [Eager loading](./persistence.md#eager-loading).
+- `RecordTypeRepository`: `_file_links_eager_load()` helper, applied to `get()`, `get_all()`, `list_all()`, `find()`
+- `RecordRepository`: `_record_type_with_files()` helper chains through `Record.record_type`
+- `RecordRepository`: `_record_file_links_eager_load()` helper for `Record.file_links → FileDefinition`
+- `FileDefinitionRepository`: `get_or_create()`, `bulk_upsert()` for M2M link management; `get_by_names()` for the API's partial-entry merge (`RecordTypeService._merge_with_stored`)
+
+### BaseRepository.update() and Relationships
+
+`BaseRepository.update()` accepts an optional `options` parameter for eager loading:
+```python
+await repo.update(entity, data, options=[selectinload(Model.relationship)])
+```
+
+Why `options` is needed: [Eager loading](./persistence.md#eager-loading).
+
+Alternatives when you don't use `options`:
+- Re-fetch via `repo.get()` (if the repo overrides `get()` with eager loading)
+- Use domain-specific methods like `update_status()`, `update_data()` that handle this internally
+
+### M2M Link Lifecycle
+
+Pattern for updating M2M relationships (e.g. `file_links` on RecordType) —
+reference implementation `clarinet/utils/file_link_sync.py`:
+1. Clear the loaded collection → `parent.links = []` → `session.flush()`. The
+   relationship carries `delete-orphan` (SQLModel `Relationship(cascade_delete=True)`
+   = `cascade="all, delete-orphan"`), so the flush deletes the orphaned rows.
+   Flush them on their own: a same-PK delete + insert inside one flush is
+   "row-switched" into an UPDATE of the old row
+2. Build new link objects → `parent.links.append(link)` each (save-update cascade
+   adds them to the session with the parent set); pass the related object too
+   (`file_definition=fd`) so the in-memory graph is complete without a lazy load
+3. `session.commit()`
+4. Re-fetch parent with `selectinload` (via `repo.get()` or `update(options=...)`).
+   This fills only attributes that are unloaded or expired — a collection the
+   session already holds comes back as-is, which is why steps 1–2 must leave it
+   correct
+
+Never `session.delete(link)` + `session.add(new_link)` around a loaded collection:
+the deleted links stay in the collection, so assigning the new list fires their
+remove events, whose backref cascade runs `list.remove()` on the *new*
+collection — pydantic's value-based `__eq__` on link models matches the fresh
+link with identical columns and drops it. The DB is right, the in-memory
+collection (and any response served from the identity map) is empty (#567).
+
+## N+1 Prevention
+
+Batch-fetching for aggregates: [Eager loading](./persistence.md#eager-loading).
+
+## RecordRepository & RecordTypeRepository — Specialized Methods
 
 ## RecordRepository Methods
 
@@ -108,7 +198,7 @@ When implementing record/entity deletion with cascade:
 - **Single transaction**: collect descendants → lock → delete files → `delete_records(commit=False)` — all in one `async with session.begin()` block. Never delete files outside the transaction boundary
 - **File cleanup**: wrap `Path.unlink()` in `try/except OSError` — files may already be missing (concurrent cleanup, manual removal). Log warnings, don't raise
 - **Conflict detection**: if a record is `inwork` (actively being edited), return 409 Conflict rather than silently deleting. Check status **after** acquiring the lock
-- **FK behaviour**: `delete_records` issues a single bulk SQL `DELETE` and relies on DB-level `ON DELETE CASCADE` on both `RecordFileLink` and `parent_record_id` (SQLite enforces this only when `PRAGMA foreign_keys=ON`, always set for file-based SQLite — see `clarinet/models/CLAUDE.md`) — no manual reverse-topological deletion needed. `collect_descendants` still walks the full subtree first, so the emitted `deleted` event lists every removed id even though the FK would also catch stragglers
+- **FK behaviour**: `delete_records` issues a single bulk SQL `DELETE` and relies on DB-level `ON DELETE CASCADE` on both `RecordFileLink` and `parent_record_id` (SQLite enforces this only when `PRAGMA foreign_keys=ON`, always set for file-based SQLite — see `docs/kb/models.md` → "SQLite Foreign Key Enforcement") — no manual reverse-topological deletion needed. `collect_descendants` still walks the full subtree first, so the emitted `deleted` event lists every removed id even though the FK would also catch stragglers
 
 ## PatientRepository: auto_id Generation
 

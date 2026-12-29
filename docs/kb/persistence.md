@@ -24,7 +24,7 @@ inside that layer correctly.
 | `count(**filters)` | `int` | `0` |
 | `create(entity)` / `create_many(entities)` | `ModelT` / `list[ModelT]` | flushes + refreshes, no commit |
 | `update(entity, update_data, options=)` | `ModelT` | — |
-| `delete(entity)` / `delete_by_id(id)` | `None` / `bool` | — |
+| `delete(entity)` / `delete_by_id(id)` | `None` / `bool` | — / returns `False` |
 
 Repositories raise **only** from `clarinet.exceptions.domain` — never import
 `clarinet.exceptions.http` here; converting to HTTP is the API layer's job.
@@ -49,14 +49,15 @@ asyncpg and <=2.0 raise it bare) rather than as an N+1. Match
 - `BaseRepository.update()` refreshes via `session.refresh()`, which does **not**
   load relationships. Pass `options=[selectinload(Model.rel)]` when the caller
   will touch a relationship afterwards, or re-fetch through a `get()` that
-  already eager-loads.
+  already eager-loads, or use a domain-specific method (`update_status()`,
+  `update_data()`) that handles it internally.
 - Updating an M2M set goes through the loaded collection: `parent.links = []` →
   `flush()` (the `delete-orphan` cascade deletes the rows) → `parent.links.append(link)`
   per new link → `commit()` → re-fetch the parent with `selectinload`. Never
   `session.delete()` a link that is still inside the loaded collection: the
   deleted objects stay there, and their remove events — through pydantic's
   value-based `__eq__` on link models — strip the freshly added links from it
-  (#567; mechanism in `clarinet/repositories/CLAUDE.md`, "M2M Link Lifecycle").
+  (#567; mechanism in [M2M Link Lifecycle](./repositories.md#m2m-link-lifecycle)).
 - For aggregates, batch-fetch instead of looping:
   `select(RecordType).where(RecordType.name.in_(names))` → build a dict.
 - The authenticated `User` (`read_token`, the `X-Internal-Token` admin row, the
@@ -150,11 +151,16 @@ column still renders the reflected `sa.text('0')`.
 
 Alternatives: a nullable `Optional[X]` when `None` is domain-meaningful, or a
 hand-written add-nullable → backfill → `alter_column(nullable=False)` migration.
-Regression coverage lives in `tests/migration/test_schema_integrity.py`,
-`tests/migration/test_data_preservation.py` and
+Regression coverage lives in
+`tests/migration/test_schema_integrity.py::TestServerDefaultsForAdditiveMigrations`
+(the metadata scan),
+`tests/migration/test_data_preservation.py::TestAddNotNullBooleanRequiresServerDefault`
+(a real `ALTER TABLE` on populated SQLite and PG) and
 `tests/migration/test_cli_functions.py` (`TestCrossDialectRegression`
 autogenerates on each dialect and applies on the other); the PostgreSQL leg runs in CI
-(`test-postgres` job) and as stages 2b and 6 of `make test-all-stages`.
+(`test-postgres` job) and as stages 2b and 6 of `make test-all-stages`, or
+`make test-migration` with `CLARINET_TEST_DATABASE_URL` pointing at any
+PostgreSQL instance — see `tests/migration/conftest.py`.
 
 ## Who owns migrations
 
