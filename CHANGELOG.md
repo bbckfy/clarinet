@@ -574,6 +574,15 @@
   adds; the status-override dropdown on the record page was likewise the
   only raw `<select>` without `form-select`. Both now carry their
   element-specific class — the dropdown renders exactly as before (#839).
+- **`clarinet quality init` writes the same files on every host.** The payload
+  was read with universal newlines but written with the platform default, so
+  Windows Python turned every LF into CRLF: a project scaffolded there got a
+  `Makefile`, `mypy.ini` and `.ruff.toml` that differed from a Linux scaffold
+  on every line, `clarinet quality update` run from another OS rewrote whole
+  files, and `make help` printed stray carriage returns on Linux. The quality,
+  agent-docs and `deploy systemd` writers now write UTF-8 with LF. A project
+  scaffolded on Windows before this fix gets LF files from one
+  `clarinet quality update` (#831).
 - **`LayeredSegmentation.read_header` rejects a non-4-D NRRD with
   `ImageReadError`.** Fed a 3-D volume — the job of `Image.read_nrrd` — the
   4-D layered reader escaped with a bare `IndexError` or numpy `ValueError`
