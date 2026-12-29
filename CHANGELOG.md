@@ -568,6 +568,12 @@
 
 ### Fixed
 
+- **The fail-reason box gets the shared textarea sizing.** The "Mark as
+  Failed" reason field carried the generic `form-input` class, so it missed
+  the `min-height: 100px` and vertical-only resize that `.form-textarea`
+  adds; the status-override dropdown on the record page was likewise the
+  only raw `<select>` without `form-select`. Both now carry their
+  element-specific class — the dropdown renders exactly as before (#839).
 - **`LayeredSegmentation.read_header` rejects a non-4-D NRRD with
   `ImageReadError`.** Fed a 3-D volume — the job of `Image.read_nrrd` — the
   4-D layered reader escaped with a bare `IndexError` or numpy `ValueError`
